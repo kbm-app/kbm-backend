@@ -75,61 +75,61 @@
 </div>
 @endif
 
+@php
+  $judul = [
+    'nama' => 'Nama', 'tempat_lahir' => 'Tempat Lahir', 'jenis_kelamin' => 'Jenis Kelamin',
+    'tanggal_lahir' => 'Tgl Lahir', 'tanggal_masuk' => 'Tgl Masuk', 'kelas' => 'Kelas',
+    'status' => 'Status', 'nama_wali' => 'Nama Wali', 'hp_wali' => 'No. HP Wali',
+    'pekerjaan_wali' => 'Pekerjaan Wali', 'alamat' => 'Alamat',
+  ];
+  $kolom = $kolom ?? array_keys($judul);
+  $perWali = ['nama_wali', 'hp_wali', 'pekerjaan_wali'];
+@endphp
+
 <table>
   <thead>
     <tr>
       <th style="width:28px">No</th>
-      <th>Nama</th>
-      <th style="width:70px">Jenis Kelamin</th>
-      <th style="width:65px">Tgl Lahir</th>
-      <th>Kelas</th>
-      <th style="width:48px">Status</th>
-      <th>Nama Wali</th>
-      <th>No. HP Wali</th>
-      <th>Pekerjaan Wali</th>
+      @foreach($kolom as $k)
+        <th>{{ $judul[$k] }}</th>
+      @endforeach
     </tr>
   </thead>
   <tbody>
     @forelse($murid as $i => $m)
     <tr>
       <td>{{ $i + 1 }}</td>
-      <td>{{ $m->nama }}</td>
-      <td>{{ $m->jenis_kelamin === 'L' ? 'Laki-laki' : 'Perempuan' }}</td>
-      <td>{{ $m->tanggal_lahir?->format('d/m/Y') }}</td>
-      <td>{{ $m->kelasAktif->map(fn($mk) => $mk->kelas->nama)->join(', ') ?: '-' }}</td>
+      @foreach($kolom as $k)
       <td>
-        <span class="badge badge-{{ $m->status }}">{{ ucfirst($m->status) }}</span>
+        @switch($k)
+          @case('nama') {{ $m->nama }} @break
+          @case('tempat_lahir') {{ $m->tempat_lahir ?: '-' }} @break
+          @case('jenis_kelamin') {{ $m->jenis_kelamin === 'L' ? 'Laki-laki' : 'Perempuan' }} @break
+          @case('tanggal_lahir') {{ $m->tanggal_lahir?->format('d/m/Y') }} @break
+          @case('tanggal_masuk') {{ $m->tanggal_masuk?->format('d/m/Y') }} @break
+          @case('kelas') {{ $m->kelasAktif->map(fn($mk) => $mk->kelas->nama)->join(', ') ?: '-' }} @break
+          @case('status') <span class="badge badge-{{ $m->status }}">{{ ucfirst($m->status) }}</span> @break
+          @case('alamat') {{ $m->alamat ?: '-' }} @break
+          @default
+            @forelse($m->waliMurid as $wali)
+              @if($k === 'nama_wali')
+                <div class="wali-line">{{ $wali->nama }} ({{ $hubunganLabel[$wali->hubungan] ?? $wali->hubungan }})</div>
+              @elseif($k === 'hp_wali')
+                @php $validPhones = collect($wali->phones ?? [])->filter($isValidPhone)->values(); @endphp
+                <div class="wali-line">{{ $validPhones->isNotEmpty() ? $validPhones->join(', ') : 'Tidak memiliki nomor HP' }}</div>
+              @else
+                <div class="wali-line">{{ $wali->pekerjaan ?: '-' }}</div>
+              @endif
+            @empty
+              <span class="wali-empty">-</span>
+            @endforelse
+        @endswitch
       </td>
-      <td>
-        @forelse($m->waliMurid as $wali)
-          <div class="wali-line">{{ $wali->nama }} ({{ $hubunganLabel[$wali->hubungan] ?? $wali->hubungan }})</div>
-        @empty
-          <span class="wali-empty">-</span>
-        @endforelse
-      </td>
-      <td>
-        @forelse($m->waliMurid as $wali)
-          @php
-            $validPhones = collect($wali->phones ?? [])->filter($isValidPhone)->values();
-          @endphp
-          <div class="wali-line">
-            {{ $validPhones->isNotEmpty() ? $validPhones->join(', ') : 'Tidak memiliki nomor HP' }}
-          </div>
-        @empty
-          <span class="wali-empty">-</span>
-        @endforelse
-      </td>
-      <td>
-        @forelse($m->waliMurid as $wali)
-          <div class="wali-line">{{ $wali->pekerjaan ?: '-' }}</div>
-        @empty
-          <span class="wali-empty">-</span>
-        @endforelse
-      </td>
+      @endforeach
     </tr>
     @empty
     <tr>
-      <td colspan="9" style="text-align:center; color:#94a3b8; padding:20px">Tidak ada data</td>
+      <td colspan="{{ count($kolom) + 1 }}" style="text-align:center; color:#94a3b8; padding:20px">Tidak ada data</td>
     </tr>
     @endforelse
   </tbody>

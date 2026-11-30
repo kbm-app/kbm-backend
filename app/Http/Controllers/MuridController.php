@@ -30,6 +30,7 @@ class MuridController extends Controller
         $query = Murid::with(['waliMurid', 'kelasAktif.kelas'])
             ->when($request->search, fn($q) => $q->where('nama', 'ilike', "%{$request->search}%"))
             ->when($request->status, fn($q) => $q->where('status', $request->status))
+            ->when(in_array($request->jenis_kelamin, ['L', 'P'], true), fn($q) => $q->where('jenis_kelamin', $request->jenis_kelamin))
             ->when($request->boolean('tanpa_kelas'), fn($q) => $q->whereDoesntHave('kelasAktif'))
             ->when($request->kelas_id, fn($q, $v) => $q->whereHas('kelasAktif', fn($k) => $k->whereIn('kelas_id', (array) $v)))
             ->when($request->usia_min, fn($q) => $q->whereRaw("DATE_PART('year', AGE(CURRENT_DATE, tanggal_lahir)) >= ?", [$request->usia_min]))
