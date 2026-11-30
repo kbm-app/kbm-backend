@@ -35,22 +35,25 @@ class ExportController extends Controller
     {
         $this->authorize('viewAny', Murid::class);
 
-        $filters  = $request->only(['search', 'status', 'kelas_id', 'usia_min', 'usia_max']);
+        $filters  = $request->only(['search', 'status', 'jenis_kelamin', 'kelas_id', 'usia_min', 'usia_max']);
         $filename = 'data-murid-' . now()->format('Ymd') . '.xlsx';
 
-        return Excel::download(new MuridExport($filters), $filename);
+        $kolom = MuridExport::sanitizeColumns($request->input('kolom'));
+
+        return Excel::download(new MuridExport($filters, $kolom), $filename);
     }
 
     public function muridPdf(Request $request): Response
     {
         $this->authorize('viewAny', Murid::class);
 
-        $filters     = $request->only(['search', 'status', 'kelas_id', 'usia_min', 'usia_max']);
+        $filters     = $request->only(['search', 'status', 'jenis_kelamin', 'kelas_id', 'usia_min', 'usia_max']);
         $filterLabel = $this->buildMuridFilterLabel($filters);
 
         $murid = Murid::with(['waliMurid', 'kelasAktif.kelas'])
             ->when($filters['search'] ?? null, fn ($q, $v) => $q->where('nama', 'ilike', "%{$v}%"))
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
+            ->when(in_array($filters['jenis_kelamin'] ?? null, ['L', 'P'], true), fn ($q) => $q->where('jenis_kelamin', $filters['jenis_kelamin']))
             ->when($filters['kelas_id'] ?? null, fn ($q, $v) =>
                 $q->whereHas('kelasAktif', fn ($k) => $k->whereIn('kelas_id', (array) $v))
             )
@@ -70,6 +73,7 @@ class ExportController extends Controller
             'murid'       => $murid,
             'cetakOleh'   => $request->user()->name,
             'filterLabel' => $filterLabel,
+            'kolom'       => MuridExport::sanitizeColumns($request->input('kolom'), MuridExport::DEFAULT_PDF),
         ])->setPaper('a4', 'landscape');
 
         return $pdf->download('data-murid-' . now()->format('Ymd') . '.pdf');
@@ -337,6 +341,9 @@ class ExportController extends Controller
         }
         if (!empty($filters['status'])) {
             $labels[] = 'Status: ' . ucfirst($filters['status']);
+        }
+        if (in_array($filters['jenis_kelamin'] ?? null, ['L', 'P'], true)) {
+            $labels[] = 'Jenis kelamin: ' . ($filters['jenis_kelamin'] === 'L' ? 'Laki-laki' : 'Perempuan');
         }
         if (!empty($filters['kelas_id'])) {
             $kelasNama = Kelas::whereIn('id', (array) $filters['kelas_id'])->pluck('nama');
