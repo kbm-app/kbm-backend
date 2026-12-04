@@ -399,8 +399,9 @@ class AbsensiService
     /**
      * Rekap kehadiran per murid di satu kelas untuk sekumpulan pertemuan (mis. satu bulan).
      * Untuk tiap murid, pertemuan dihitung sejak absensi pertamanya di kelas itu, agar murid yang
-     * baru bergabung tidak dianggap absen di pertemuan sebelum ia masuk. Murid tanpa absensi sama
-     * sekali di kelas itu dihitung terhadap seluruh pertemuan.
+     * baru bergabung tidak dianggap absen di pertemuan sebelum ia masuk, dan hanya sampai tanggal
+     * keluarnya bila ia sudah tidak menjadi anggota kelas (nonaktif, pindah, naik kelas). Murid
+     * tanpa absensi sama sekali di kelas itu dihitung terhadap seluruh pertemuan.
      *
      * @param  Collection<int, Pertemuan>  $pertemuan  pertemuan periode (butuh id & tanggal)
      * @param  Collection<int, int>|null  $muridIds  batasi ke murid tertentu (mis. murid aktif); null = murid yang punya absensi
@@ -422,19 +423,23 @@ class AbsensiService
             ->selectRaw('absensi_murid.murid_id, min(pertemuan.tanggal) as mulai')
             ->pluck('mulai', 'murid_id');
 
-        $nama = Murid::withTrashed()->whereIn('id', $ids)->pluck('nama', 'id');
+        $sampai = $this->batasAkhirKeanggotaan($kelasId, $ids);
+        $nama   = Murid::withTrashed()->whereIn('id', $ids)->pluck('nama', 'id');
 
-        return $ids->mapWithKeys(function ($muridId) use ($absensi, $mulai, $nama, $pertemuan) {
+        return $ids->mapWithKeys(function ($muridId) use ($absensi, $mulai, $sampai, $nama, $pertemuan) {
             $counts = $absensi->get($muridId, collect())->countBy('status');
             $hadir  = ($counts['hadir'] ?? 0) + ($counts['terlambat'] ?? 0);
-            $sejak  = $mulai->get($muridId);
-            $total  = $sejak
-                ? $pertemuan->filter(fn ($p) => $p->tanggal->toDateString() >= substr($sejak, 0, 10))->count()
-                : $pertemuan->count();
+            $sejak  = $mulai->get($muridId) ? substr($mulai->get($muridId), 0, 10) : null;
+            $hingga = $sampai->get($muridId);
+            $total  = $pertemuan->filter(function ($p) use ($sejak, $hingga) {
+                $tgl = $p->tanggal->toDateString();
+                return (! $sejak || $tgl >= $sejak) && (! $hingga || $tgl <= $hingga);
+            })->count();
 
             return [$muridId => [
                 'murid_id'        => $muridId,
                 'nama'            => $nama->get($muridId),
+                'tanggal_keluar'  => $hingga,
                 'hadir'           => $counts['hadir'] ?? 0,
                 'terlambat'       => $counts['terlambat'] ?? 0,
                 'izin'            => $counts['izin'] ?? 0,
@@ -443,6 +448,44 @@ class AbsensiService
                 'total_pertemuan' => $total,
                 'persentase'      => $total > 0 ? round(($hadir / $total) * 100, 1) : 0,
             ]];
+        });
+    }
+
+    /**
+     * Tanggal terakhir murid tercatat sebagai anggota kelas, untuk murid yang sudah keluar
+     * (nonaktif, pindah, naik kelas, dihapus). Murid yang masih anggota aktif tidak punya batas.
+     * Bila ada absensi setelah tanggal keluar, batasnya ikut mundur ke absensi terakhir itu
+     * agar persentase tidak melebihi 100%.
+     *
+     * @return Collection<int, string> murid_id => Y-m-d
+     */
+    public function batasAkhirKeanggotaan(int $kelasId, Collection $muridIds): Collection
+    {
+        if ($muridIds->isEmpty()) {
+            return collect();
+        }
+
+        $keluar = MuridKelas::where('kelas_id', $kelasId)
+            ->whereIn('murid_id', $muridIds)
+            ->get(['murid_id', 'tanggal_keluar'])
+            ->groupBy('murid_id')
+            ->reject(fn ($rows) => $rows->contains(fn ($r) => $r->tanggal_keluar === null))
+            ->map(fn ($rows) => $rows->max(fn ($r) => $r->tanggal_keluar->toDateString()));
+
+        if ($keluar->isEmpty()) {
+            return $keluar;
+        }
+
+        $absensiTerakhir = AbsensiMurid::join('pertemuan', 'pertemuan.id', '=', 'absensi_murid.pertemuan_id')
+            ->where('pertemuan.kelas_id', $kelasId)
+            ->whereIn('absensi_murid.murid_id', $keluar->keys())
+            ->groupBy('absensi_murid.murid_id')
+            ->selectRaw('absensi_murid.murid_id, max(pertemuan.tanggal) as akhir')
+            ->pluck('akhir', 'murid_id');
+
+        return $keluar->map(function ($tgl, $muridId) use ($absensiTerakhir) {
+            $akhir = $absensiTerakhir->get($muridId) ? substr($absensiTerakhir->get($muridId), 0, 10) : null;
+            return $akhir && $akhir > $tgl ? $akhir : $tgl;
         });
     }
 

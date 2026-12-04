@@ -99,14 +99,39 @@ class MuridService
                 $data['foto'] = $data['foto']->store('murid/foto', 'r2');
             }
 
+            $statusLama = $murid->status;
             $murid->update($data);
+
+            if ($statusLama === 'aktif' && $murid->status !== 'aktif') {
+                $this->keluarkanDariKelasAktif($murid);
+            }
+
             return $murid->fresh('waliMurid');
         });
     }
 
     public function updateStatus(Murid $murid, string $status): void
     {
-        $murid->update(['status' => $status]);
+        DB::transaction(function () use ($murid, $status) {
+            $statusLama = $murid->status;
+            $murid->update(['status' => $status]);
+
+            if ($statusLama === 'aktif' && $status !== 'aktif') {
+                $this->keluarkanDariKelasAktif($murid);
+            }
+        });
+    }
+
+    /**
+     * Murid yang tidak lagi aktif (nonaktif, alumni, pindah) ditutup keanggotaan kelasnya per hari
+     * ini, sama seperti saat murid dihapus. Tanpa ini ia tetap dianggap peserta sesi baru (dicatat
+     * alpha) dan tetap dihitung di rekap/musyawarah. Bila aktif kembali, daftarkan ulang ke kelas.
+     */
+    private function keluarkanDariKelasAktif(Murid $murid): void
+    {
+        MuridKelas::where('murid_id', $murid->id)
+            ->whereNull('tanggal_keluar')
+            ->update(['tanggal_keluar' => now()->toDateString()]);
     }
 
     public function deleteImpact(Murid $murid): array

@@ -10,6 +10,7 @@ use App\Models\MuridKelas;
 use App\Models\Pertemuan;
 use App\Models\PenyampaianMateri;
 use App\Models\ProgressMateriMurid;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
 class MusyawarahService
@@ -43,7 +44,7 @@ class MusyawarahService
 
     private function snapshotKelas(int $kelasId, int $bulan, int $tahun): array
     {
-        $jumlahMurid     = MuridKelas::where('kelas_id', $kelasId)->where('status', 'aktif')->whereNull('tanggal_keluar')->count();
+        $jumlahMurid     = $this->muridPeriodeIds($kelasId, $bulan, $tahun)->count();
         $kehadiranPersen = $this->hitungKehadiranRataRata($kelasId, $bulan, $tahun);
         $progress        = $this->hitungProgressKurikulum($kelasId, $bulan, $tahun);
         $kendalaMurid    = $this->generateNarasiKendalaMurid($kelasId, $bulan, $tahun);
@@ -61,7 +62,7 @@ class MusyawarahService
     private function hitungKehadiranRataRata(int $kelasId, int $bulan, int $tahun): ?float
     {
         $pertemuan = $this->pertemuanSelesai($kelasId, $bulan, $tahun);
-        $muridIds  = $this->muridAktifIds($kelasId);
+        $muridIds  = $this->muridPeriodeIds($kelasId, $bulan, $tahun);
         if ($pertemuan->isEmpty() || $muridIds->isEmpty()) {
             return null;
         }
@@ -90,10 +91,7 @@ class MusyawarahService
             return $null;
         }
 
-        $muridIds = MuridKelas::where('kelas_id', $kelasId)
-            ->where('status', 'aktif')
-            ->whereNull('tanggal_keluar')
-            ->pluck('murid_id');
+        $muridIds = $this->muridPeriodeIds($kelasId, $bulan, $tahun);
 
         // --- Progress Umum: materi target bulan ini yang sudah disampaikan di kelas ini ---
         $materiUmumIds = $kurikulum->materi()->umum()->targetBulan($namaBulan)->pluck('id');
@@ -142,12 +140,23 @@ class MusyawarahService
             ->get(['id', 'tanggal']);
     }
 
-    private function muridAktifIds(int $kelasId): Collection
+    /**
+     * Murid yang menjadi anggota kelas pada bulan laporan: sudah masuk sebelum akhir bulan dan
+     * belum keluar sebelum awal bulan. Murid yang keluar di tengah bulan tetap dihitung (pembagi
+     * kehadirannya dibatasi sampai tanggal keluar); murid yang dihapus tidak dihitung.
+     */
+    private function muridPeriodeIds(int $kelasId, int $bulan, int $tahun): Collection
     {
+        $awal  = Carbon::create($tahun, $bulan, 1)->toDateString();
+        $akhir = Carbon::create($tahun, $bulan, 1)->endOfMonth()->toDateString();
+
         return MuridKelas::where('kelas_id', $kelasId)
-            ->where('status', 'aktif')
-            ->whereNull('tanggal_keluar')
-            ->pluck('murid_id');
+            ->where('tanggal_masuk', '<=', $akhir)
+            ->where(fn ($q) => $q->whereNull('tanggal_keluar')->orWhere('tanggal_keluar', '>=', $awal))
+            ->whereHas('murid', fn ($q) => $q->whereNull('murid.deleted_at'))
+            ->pluck('murid_id')
+            ->unique()
+            ->values();
     }
 
     private function bulanIndonesia(int $n): string
@@ -164,7 +173,7 @@ class MusyawarahService
         }
 
         // Persentase tiap murid dihitung sejak absensi pertamanya di kelas ini
-        $rekap = app(AbsensiService::class)->rekapKehadiranPerMurid($kelasId, $pertemuan, $this->muridAktifIds($kelasId));
+        $rekap = app(AbsensiService::class)->rekapKehadiranPerMurid($kelasId, $pertemuan, $this->muridPeriodeIds($kelasId, $bulan, $tahun));
 
         $muridBermasalah = [];
 
@@ -176,6 +185,7 @@ class MusyawarahService
                     'hadir'  => $r['hadir'] + $r['terlambat'],
                     'alpha'  => $r['alpha'],
                     'total'  => $r['total_pertemuan'],
+                    'keluar' => $r['tanggal_keluar'],
                 ];
             }
         }
@@ -186,7 +196,8 @@ class MusyawarahService
 
         $jumlah = count($muridBermasalah);
         $baris  = array_map(
-            fn ($m) => "- {$m['nama']} ({$m['persen']}%) — {$m['hadir']}x hadir dari {$m['total']} pertemuan, {$m['alpha']}x alpha",
+            fn ($m) => "- {$m['nama']} ({$m['persen']}%) — {$m['hadir']}x hadir dari {$m['total']} pertemuan, {$m['alpha']}x alpha"
+                . ($m['keluar'] ? ' (keluar dari kelas ' . Carbon::parse($m['keluar'])->locale('id')->translatedFormat('j F Y') . ')' : ''),
             $muridBermasalah
         );
 
